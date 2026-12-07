@@ -1,0 +1,13 @@
+{
+  "mcpServers": {
+    "kraken-ai": {
+      "command": "/path/to/kraken/kraken/kraken_env/bin/python3",
+      "args": [
+        "/path/to/kraken/kraken/kraken_mcp_server.py",
+        "--server",
+        "http://127.0.0.1:8888"
+      ],
+      "env": { "KRAKEN_SERVER_URL": "http://127.0.0.1:8888" }
+    }
+  }
+}

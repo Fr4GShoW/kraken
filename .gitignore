@@ -1,0 +1,42 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.coverage
+htmlcov/
+
+# Virtual environments (created by install.sh)
+kraken/kraken_env/
+.venv/
+venv/
+*-testingvenv/
+
+# Runtime data
+kraken/logs/**
+!kraken/logs/.gitkeep
+kraken/sessions/
+kraken/memory/**
+!kraken/memory/.gitkeep
+kraken/awareness/**
+!kraken/awareness/.gitkeep
+kraken/cache/
+kraken/.keys/
+kraken/.kraken_api.pid
+*.log
+*.pid
+
+# Backups & secrets
+*.bak
+*.kraken.bak
+.env
+*.pem
+*.key
+
+# Unrelated local projects
+vot-app/
+
+# Editors / OS
+.vscode/
+.idea/
+.DS_Store
