@@ -51,13 +51,17 @@ import urllib.request
 from pathlib import Path
 
 PROJECT_DIR = Path(__file__).resolve().parent
-VENV_DIR = PROJECT_DIR / "kraken_env"
-VENV_PY = VENV_DIR / "bin" / "python3"
+IS_WIN = os.name == "nt"
+# Writable data (venv, logs, pidfile, sessions). Defaults to the project dir;
+# the app sets KRAKEN_DATA_DIR when the code lives in a read-only location.
+DATA_DIR = Path(os.environ.get("KRAKEN_DATA_DIR", PROJECT_DIR))
+VENV_DIR = Path(os.environ.get("KRAKEN_VENV", DATA_DIR / "kraken_env"))
+VENV_PY = VENV_DIR / ("Scripts/python.exe" if IS_WIN else "bin/python3")
 SERVER_SCRIPT = PROJECT_DIR / "kraken_server.py"
 MCP_SCRIPT = PROJECT_DIR / "kraken_mcp.py"
-LOG_DIR = PROJECT_DIR / "logs"
+LOG_DIR = DATA_DIR / "logs"
 AUTOSTART_LOG = LOG_DIR / "kraken_mcp_server_autostart.log"
-PIDFILE = PROJECT_DIR / ".kraken_api.pid"
+PIDFILE = DATA_DIR / ".kraken_api.pid"
 
 DEFAULT_SERVER = os.environ.get("KRAKEN_SERVER_URL", "http://127.0.0.1:8888")
 AUTOSTART_TIMEOUT = float(os.environ.get("KRAKEN_AUTOSTART_TIMEOUT", "45"))
@@ -98,10 +102,22 @@ def ensure_venv_interpreter() -> None:
     env = dict(os.environ)
     env["KRAKEN_VENV_BOOTSTRAPPED"] = "1"
     env["VIRTUAL_ENV"] = str(VENV_DIR)
+    env.setdefault("PYTHONUTF8", "1")
     env["PYTHONPATH"] = os.pathsep.join(
         p for p in [str(PROJECT_DIR), env.get("PYTHONPATH", "")] if p
     )
     logger.info("🐍 Bootstrapping project venv: %s", VENV_PY)
+    if IS_WIN:
+        # Windows has no real exec(): os.execve spawns a child and exits, which
+        # MCP hosts see as the server dying. Run the venv interpreter as a
+        # child that inherits stdio and mirror its exit code instead.
+        try:
+            rc = subprocess.call([str(VENV_PY), str(Path(__file__).resolve()),
+                                  *sys.argv[1:]], env=env)
+        except OSError as exc:
+            logger.error("💥 Could not start %s: %s", VENV_PY, exc)
+            rc = 1
+        sys.exit(rc)
     try:
         os.execve(str(VENV_PY), [str(VENV_PY), str(Path(__file__).resolve()),
                                  *sys.argv[1:]], env)
@@ -174,6 +190,16 @@ def _clear_pidfile() -> None:
 def _pid_is_alive(pid: int) -> bool:
     """True if pid exists and is not a zombie."""
     try:
+        import psutil
+        try:
+            return psutil.Process(pid).status() != psutil.STATUS_ZOMBIE
+        except psutil.Error:
+            return False
+    except ImportError:
+        pass
+    if IS_WIN:  # never os.kill(pid, 0) on Windows: it terminates the process
+        return False
+    try:
         with open(f"/proc/{pid}/stat", "r") as f:
             state = f.read().split(" ")[2]
         return state != "Z"
@@ -207,21 +233,42 @@ def start_api_server(base_url: str) -> subprocess.Popen | None:
         p for p in [str(PROJECT_DIR), env.get("PYTHONPATH", "")] if p
     )
     env["PYTHONUNBUFFERED"] = "1"
+    env["KRAKEN_DATA_DIR"] = str(DATA_DIR)
+    # pip-installed tools (venv) and downloaded tools (toolbin) must be on PATH
+    venv_bin = VENV_DIR / ("Scripts" if IS_WIN else "bin")
+    env["PATH"] = os.pathsep.join([str(DATA_DIR / "toolbin"), str(venv_bin),
+                                   env.get("PATH", "")])
+    env["PYTHONUTF8"] = "1"            # emoji-safe logs on Windows consoles/files
+    env["PYTHONIOENCODING"] = "utf-8"
 
     cmd = [sys.executable, str(SERVER_SCRIPT), "--host", host, "--port", str(port)]
     logger.info("🚀 Starting Kraken API server → %s", " ".join(cmd))
 
+    if IS_WIN:
+        # Own process group, no console window, and break away from the MCP
+        # host's job object so the API outlives the editor that started it.
+        base = 0x00000200 | 0x08000000          # NEW_PROCESS_GROUP | NO_WINDOW
+        attempts = [{"creationflags": base | 0x01000000}, {"creationflags": base}]
+    else:
+        attempts = [{"start_new_session": True}]
+    proc = None
     try:
         with open(AUTOSTART_LOG, "ab") as logf:
-            proc = subprocess.Popen(
-                cmd,
-                cwd=str(PROJECT_DIR),
-                stdout=logf,
-                stderr=logf,
-                stdin=subprocess.DEVNULL,
-                env=env,
-                start_new_session=True,
-            )
+            for i, extra in enumerate(attempts):
+                try:
+                    proc = subprocess.Popen(
+                        cmd,
+                        cwd=str(DATA_DIR),
+                        stdout=logf,
+                        stderr=logf,
+                        stdin=subprocess.DEVNULL,
+                        env=env,
+                        **extra,
+                    )
+                    break
+                except OSError:
+                    if i == len(attempts) - 1:
+                        raise
     except OSError as exc:
         logger.error("💥 Could not start API server: %s", exc)
         return None
@@ -293,6 +340,16 @@ def _find_api_pid() -> int | None:
     pid = _read_pidfile()
     if pid and _pid_is_alive(pid):
         return pid
+    try:
+        import psutil
+        port = _split_base_url(api_base_url(DEFAULT_SERVER))[1]
+        for c in psutil.net_connections(kind="tcp"):
+            if c.laddr and c.laddr.port == port and c.status == psutil.CONN_LISTEN and c.pid:
+                return c.pid
+    except Exception:
+        pass
+    if IS_WIN:
+        return None
     # Fallback: scan ss output
     try:
         import subprocess as _sp

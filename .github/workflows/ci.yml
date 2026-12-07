@@ -1,0 +1,143 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build installers (.deb + .exe)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build tools
+        run: sudo apt-get update -qq && sudo apt-get install -y nsis
+      - name: Syntax checks
+        run: |
+          python3 -m compileall -q app kraken/kraken_mcp_server.py kraken/kraken_server.py
+          bash -n install.sh bin/kraken packaging/linux/build-deb.sh packaging/windows/build-exe.sh
+      - name: Build
+        run: packaging/build-all.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: installers
+          path: dist/*
+
+  linux:
+    name: Install & run on Linux (.deb)
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: installers
+          path: dist
+      - name: Install the .deb
+        run: sudo apt-get update -qq && sudo apt-get install -y ./dist/kraken-ai_*_all.deb
+      - name: Per-user setup
+        run: kraken install --yes --no-clients
+      - name: Status
+        run: kraken status
+      - name: MCP handshake
+        run: kraken mcp-check
+      - name: Desktop icon + menu entry
+        run: |
+          test -x "$HOME/Desktop/kraken-ai.desktop"
+          test -f /usr/share/applications/kraken-ai.desktop
+      - name: Tool downloads (GitHub releases + pip)
+        run: |
+          kraken tools install anew qsreplace gau uro
+          kraken tools | grep -E "anew|qsreplace|gau|uro"
+      - name: AI client registration
+        run: python3 .github/scripts/test_clients.py
+      - name: Uninstall
+        run: |
+          kraken uninstall --yes
+          test ! -e "$HOME/Desktop/kraken-ai.desktop"
+      - name: Logs on failure
+        if: failure()
+        run: tail -n 200 ~/.local/share/kraken/logs/*.log || true
+
+  windows:
+    name: Install & run on Windows (.exe)
+    needs: build
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: installers
+          path: dist
+      - name: Silent install (KrakenAI-Setup.exe /S)
+        shell: pwsh
+        run: |
+          $exe = (Get-ChildItem dist\KrakenAI-Setup-*.exe | Select-Object -First 1).FullName
+          $p = Start-Process -FilePath $exe -ArgumentList "/S" -Wait -PassThru
+          "installer exit code: $($p.ExitCode)"
+          if ($p.ExitCode -ne 0) { exit 1 }
+          $k = "$env:LOCALAPPDATA\Programs\KrakenAI\bin\kraken.cmd"
+          if (-not (Test-Path $k)) { throw "kraken.cmd not installed" }
+          if (-not (Test-Path "$env:LOCALAPPDATA\Programs\KrakenAI\kraken\kraken_env\Scripts\python.exe")) { throw "Python environment not created" }
+      - name: Status
+        shell: pwsh
+        run: '& "$env:LOCALAPPDATA\Programs\KrakenAI\bin\kraken.cmd" status; if ($LASTEXITCODE) { exit 1 }'
+      - name: MCP handshake
+        shell: pwsh
+        run: '& "$env:LOCALAPPDATA\Programs\KrakenAI\bin\kraken.cmd" mcp-check; if ($LASTEXITCODE) { exit 1 }'
+      - name: Shortcuts + autostart
+        shell: pwsh
+        run: |
+          if (-not (Test-Path "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\Kraken AI.lnk")) { throw "Start menu shortcut missing" }
+          $run = Get-ItemProperty "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run" -Name KrakenAI -ErrorAction SilentlyContinue
+          if (-not $run) { throw "autostart entry missing" }
+          "autostart: $($run.KrakenAI)"
+      - name: Stop / start
+        shell: pwsh
+        run: |
+          $k = "$env:LOCALAPPDATA\Programs\KrakenAI\bin\kraken.cmd"
+          & $k stop; & $k start; if ($LASTEXITCODE) { exit 1 }
+      - name: Tool downloads (GitHub releases + pip)
+        shell: pwsh
+        run: |
+          $k = "$env:LOCALAPPDATA\Programs\KrakenAI\bin\kraken.cmd"
+          & $k tools install anew qsreplace ffuf nuclei uro
+          & $k tools | Select-String "anew|qsreplace|ffuf|Nuclei|uro"
+          foreach ($t in "anew.exe","qsreplace.exe","ffuf.exe","nuclei.exe") {
+            if (-not (Test-Path "$env:LOCALAPPDATA\Programs\KrakenAI\kraken\toolbin\$t")) { throw "$t missing" }
+          }
+      - name: Server sees the tools
+        shell: pwsh
+        run: |
+          $h = Invoke-RestMethod http://127.0.0.1:8888/health
+          "ffuf: $($h.tools_status.ffuf)  nuclei: $($h.tools_status.nuclei)"
+          if (-not $h.tools_status.ffuf) { throw "server does not see ffuf" }
+      - name: AI client registration
+        run: python .github/scripts/test_clients.py
+      - name: GUI starts
+        shell: pwsh
+        run: |
+          $py = "$env:LOCALAPPDATA\Programs\KrakenAI\kraken\kraken_env\Scripts\python.exe"
+          $p = Start-Process $py -ArgumentList "$env:LOCALAPPDATA\Programs\KrakenAI\app\gui.py" -PassThru
+          Start-Sleep 15
+          if ($p.HasExited) { throw "GUI exited with code $($p.ExitCode)" }
+          Stop-Process -Id $p.Id
+      - name: Silent uninstall
+        shell: pwsh
+        run: |
+          $dir = "$env:LOCALAPPDATA\Programs\KrakenAI"
+          Start-Process "$dir\Uninstall.exe" -ArgumentList "/S", "_?=$dir" -Wait
+          $run = Get-ItemProperty "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run" -Name KrakenAI -ErrorAction SilentlyContinue
+          if ($run) { throw "autostart entry still present" }
+          if (Test-Path "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\Kraken AI.lnk") { throw "shortcut still present" }
+      - name: Logs on failure
+        if: failure()
+        shell: pwsh
+        run: Get-Content "$env:LOCALAPPDATA\Programs\KrakenAI\kraken\logs\*.log" -Tail 200 -ErrorAction SilentlyContinue

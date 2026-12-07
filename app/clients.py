@@ -10,10 +10,10 @@ that tool starts.
 Supported clients
 -----------------
   claude-code     Claude Code CLI        (`claude mcp add -s user`, fallback ~/.claude.json)
-  claude-desktop  Claude Desktop         ~/.config/Claude/claude_desktop_config.json
+  claude-desktop  Claude Desktop         ~/.config/Claude/  (Windows: %APPDATA%\\Claude\\)
   cursor          Cursor                 ~/.cursor/mcp.json
   windsurf        Windsurf               ~/.codeium/windsurf/mcp_config.json
-  vscode          VS Code / Insiders /   ~/.config/<Code|Code - Insiders|VSCodium>/User/mcp.json
+  vscode          VS Code / Insiders /   ~/.config/<Code|...>/User/mcp.json  (Windows: %APPDATA%\\Code\\User)
                   VSCodium (Copilot)
   gemini          Gemini CLI             ~/.gemini/settings.json
   codex           OpenAI Codex CLI       ~/.codex/config.toml
@@ -50,7 +50,11 @@ from pathlib import Path
 from typing import Callable
 
 HOME = Path.home()
+IS_WIN = os.name == "nt"
 XDG_CONFIG = Path(os.environ.get("XDG_CONFIG_HOME", HOME / ".config"))
+# Where GUI apps (Claude Desktop, VS Code) keep settings: %APPDATA% on Windows.
+APP_CONFIG = Path(os.environ.get("APPDATA", HOME / "AppData/Roaming")) if IS_WIN else XDG_CONFIG
+LOCALAPPDATA = Path(os.environ.get("LOCALAPPDATA", HOME / "AppData/Local"))
 DEFAULT_NAME = "kraken-ai"
 LEGACY_NAMES = ("socmd-ai",)  # removed automatically when Kraken is installed
 
@@ -66,8 +70,14 @@ def info(msg): print(f"  {CYN}•{R} {msg}")
 
 # ── file helpers ────────────────────────────────────────────────────────────
 def which(*names: str) -> str | None:
-    extra = [HOME / ".local/bin", HOME / ".opencode/bin", HOME / ".npm-global/bin",
-             HOME / ".bun/bin", Path("/usr/local/bin"), Path("/snap/bin")]
+    if IS_WIN:
+        extra = [APP_CONFIG / "npm", HOME / ".opencode/bin", HOME / ".local/bin", HOME / ".bun/bin",
+                 LOCALAPPDATA / "Programs/cursor", LOCALAPPDATA / "Programs/Windsurf",
+                 LOCALAPPDATA / "Programs/Microsoft VS Code/bin", LOCALAPPDATA / "AnthropicClaude"]
+        names = tuple(n + ext for n in names for ext in (".exe", ".cmd", ""))
+    else:
+        extra = [HOME / ".local/bin", HOME / ".opencode/bin", HOME / ".npm-global/bin",
+                 HOME / ".bun/bin", Path("/usr/local/bin"), Path("/snap/bin")]
     for n in names:
         p = shutil.which(n)
         if p:
@@ -407,8 +417,8 @@ def _opencode_has(cl, name):
 VSCODE_DIRS = ["Code", "Code - Insiders", "VSCodium", "Code - OSS"]
 
 def _vscode_files() -> list[Path]:
-    return [XDG_CONFIG / d / "User" / "mcp.json"
-            for d in VSCODE_DIRS if (XDG_CONFIG / d / "User").is_dir()]
+    return [APP_CONFIG / d / "User" / "mcp.json"
+            for d in VSCODE_DIRS if (APP_CONFIG / d / "User").is_dir()]
 
 def _vscode_entry(spec: Spec) -> dict:
     return {"type": "stdio", **std_entry(spec)}
@@ -423,8 +433,8 @@ CLIENTS: list[Client] = [
            lambda: bool(which("claude")) or CLAUDE_JSON.exists(),
            lambda: [CLAUDE_JSON], _claude_add, _claude_remove, _claude_has),
     json_client("claude-desktop", "Claude Desktop",
-                lambda: _exists(XDG_CONFIG / "Claude"),
-                lambda: [XDG_CONFIG / "Claude" / "claude_desktop_config.json"],
+                lambda: _exists(APP_CONFIG / "Claude"),
+                lambda: [APP_CONFIG / "Claude" / "claude_desktop_config.json"],
                 "mcpServers", std_entry),
     json_client("cursor", "Cursor",
                 lambda: bool(which("cursor")) or _exists(HOME / ".cursor"),

@@ -238,7 +238,12 @@ class CredentialEncryption:
     def _get_machine_id(self) -> str:
         """Get a machine-specific identifier for key generation"""
         import socket
-        return f"kraken-{socket.gethostname()}-{os.getuid()}"
+        # os.getuid() does not exist on Windows; keep the uid on POSIX so
+        # existing encrypted stores stay readable.
+        if hasattr(os, "getuid"):
+            return f"kraken-{socket.gethostname()}-{os.getuid()}"
+        import getpass
+        return f"kraken-{socket.gethostname()}-{getpass.getuser()}"
     
     def encrypt(self, plaintext: str) -> str:
         """Encrypt a string"""

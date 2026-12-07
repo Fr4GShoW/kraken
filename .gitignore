@@ -40,3 +40,8 @@ vot-app/
 .vscode/
 .idea/
 .DS_Store
+
+# Build output / downloaded tools
+build/
+dist/
+kraken/toolbin/
