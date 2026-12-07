@@ -204,8 +204,9 @@ class App:
     def log(self, msg: str) -> None:
         self.q.put(("log", msg))
 
-    def ui(self, fn, *args) -> None:
-        self.q.put(("call", (fn, args)))
+    def ui(self, fn, *args, **kwargs) -> None:
+        """Run fn(*args, **kwargs) on the Tk thread (Tk is not thread-safe)."""
+        self.q.put(("call", (fn, args, kwargs)))
 
     def work(self, label: str, fn, done=None) -> None:
         if self.busy:
@@ -255,8 +256,8 @@ class App:
                         box.see("end")
                         box.configure(state="disabled")
                 else:
-                    fn, args = payload
-                    fn(*args)
+                    fn, args, kwargs = payload
+                    fn(*args, **kwargs)
         except queue.Empty:
             pass
         self.root.after(80, self._drain)
