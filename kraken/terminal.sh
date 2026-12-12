@@ -5,8 +5,8 @@
 SERVER="${KRAKEN_SERVER:-http://127.0.0.1:8888}"
 
 # Telegram
-TG_TOKEN="8214624546:AAH5ASdCGgA--vweNADiVqkiflRV-zTzaYI"
-TG_CHAT="-5083076594"
+TG_TOKEN="<token_Bot>"
+TG_CHAT="<chat_ID>"
 TG_ON=true
 tg() { [ "$TG_ON" = true ] && curl -sf -X POST "https://api.telegram.org/bot${TG_TOKEN}/sendMessage" -d "chat_id=${TG_CHAT}" -d "text=$1" > /dev/null 2>&1 & }
 
