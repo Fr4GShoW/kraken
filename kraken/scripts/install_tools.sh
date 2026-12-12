@@ -31,6 +31,10 @@ for a in "$@"; do
 done
 
 mkdir -p "$TOOLBIN" "$OPT" "$(dirname "$LOG")"
+# Build in $OPT, not /tmp: /tmp is often a small partition or RAM-backed and
+# cargo/go compiles (x8, jaeles) need >1 GB of scratch space.
+export TMPDIR="$OPT/.build-tmp"; export GOTMPDIR="$TMPDIR"
+mkdir -p "$TMPDIR"; trap 'rm -rf "$TMPDIR"' EXIT
 export PATH="$TOOLBIN:$REAL_HOME/.local/bin:$REAL_HOME/go/bin:$REAL_HOME/.cargo/bin:$PATH"
 export GEM_HOME="$REAL_HOME/.local/share/gem"; export PATH="$GEM_HOME/bin:$PATH"
 
@@ -165,18 +169,28 @@ do_user() {
       && shim docker-bench-security "bash -c 'cd $OPT/docker-bench-security && exec ./docker-bench-security.sh \"\$@\"' _"
   fi
   if ! have hashpump; then
-    clone bwall/HashPump HashPump && asuser "make -C '$OPT/HashPump'" \
-      && shim hashpump "$OPT/HashPump/hashpump"
+    # bwall/HashPump is gone from GitHub; hash_extender does the same length-extension attack
+    clone iagox86/hash_extender hash_extender \
+      && asuser "make -C '$OPT/hash_extender' CFLAGS='-std=c99 -D_DEFAULT_SOURCE -Wno-deprecated-declarations'" \
+      && shim hashpump "$OPT/hash_extender/hash_extender"
   fi
   if ! have outguess; then
-    clone crorvick/outguess outguess \
-      && asuser "cd '$OPT/outguess' && ./configure -q && make -s" \
+    rm -rf "$OPT/outguess"   # older crorvick fork does not build with modern gcc
+    clone resurrecting-open-source-projects/outguess outguess \
+      && asuser "cd '$OPT/outguess' && ./autogen.sh >/dev/null && ./configure -q --with-generic-jconfig && make -s" \
       && shim outguess "$OPT/outguess/src/outguess"
   fi
 }
 
 # ───────────────────────────── name aliases ────────────────────────────────
 do_aliases() {
+  # Tools installed into per-user bins (go/cargo/gem) are not on the API
+  # server's PATH; give them a shim in toolbin/ (which is).
+  for t in jaeles:"$REAL_HOME/go/bin/jaeles" x8:"$REAL_HOME/.cargo/bin/x8" \
+           zsteg:"$GEM_HOME/bin/zsteg" one_gadget:"$GEM_HOME/bin/one_gadget"; do
+    n="${t%%:*}"; p="${t#*:}"
+    [ -x "$p" ] && [ ! -e "$TOOLBIN/$n" ] && { shim "$n" "env GEM_HOME=$GEM_HOME $p"; log "shim $n -> $p"; }
+  done
   alias_to metasploit     msfconsole
   alias_to exploit-db     searchsploit exploitdb
   alias_to shodan-cli     shodan

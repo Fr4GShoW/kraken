@@ -12,9 +12,11 @@ kraken — Kraken AI command line (Linux + Windows)
   kraken tools            security tools: which are installed / missing
   kraken tools install [name ...|--all]   install missing tools (apt/winget/pip/GitHub)
   kraken clients [status|detect|install|remove] [--only a,b]
+  kraken vscode [setup|status|bridge]   VS Code + Copilot Chat (Anthropic/OpenAI/Gemini
+                          models) + Kraken Bridge button for terminal bridged mode
   kraken autostart on|off|status
 
-  kraken install          full setup: deps, launcher, AI clients, autostart, start
+  kraken install [--vscode]  full setup: deps, launcher, AI clients, autostart, start
   kraken setup [--force]  (re)install Python dependencies
   kraken update           git pull + setup + re-register clients
   kraken uninstall [-y]   remove everything except the folder itself
@@ -357,6 +359,25 @@ def cmd_tools(a) -> int:
     return 0 if not fail else 1
 
 
+def cmd_vscode(a) -> int:
+    import vscode as vs
+    sub = a.sub or "status"
+    if sub == "setup":
+        banner("VS Code setup · terminal bridged mode")
+        return 0 if vs.setup(log=say) else 1
+    if sub == "bridge":
+        return 0 if vs.open_bridge(log=say) else 1
+    if sub == "status":
+        st = vs.status()
+        yes = lambda b: f"{GRN}yes{R}" if b else f"{YL}no{R}"
+        print(f"    VS Code              {st['vscode'] or f'{YL}not installed{R}'}")
+        print(f"    Copilot Chat         {yes(st['copilot_chat'])}")
+        print(f"    Kraken Bridge ext    {yes(st['bridge_extension'])}")
+        print(f"    MCP servers          {', '.join(st['mcp_servers']) or '-'}")
+        return 0
+    return die("usage: kraken vscode [setup|status|bridge]")
+
+
 def cmd_gui(_a) -> int:
     import gui
     return gui.main()
@@ -380,6 +401,10 @@ def cmd_install(a) -> int:
                 say(f"✔ {x.label} found" if x.detect() else f"• {x.label} not found")
             print()
             register_clients(a.only)
+        if getattr(a, "vscode", False):
+            import vscode as vs
+            say("→ VS Code + Kraken Bridge (--vscode)")
+            vs.setup(log=say)
         step(4, "Start at login")
         if a.no_autostart:
             say("! skipped (--no-autostart)")
@@ -443,6 +468,7 @@ def main(argv: list[str] | None = None) -> int:
     for name in ("clients", "client"):
         s = sp.add_parser(name); s.add_argument("sub", nargs="?"); s.add_argument("--only")
     s = sp.add_parser("autostart"); s.add_argument("sub", nargs="?")
+    s = sp.add_parser("vscode", aliases=["code"]); s.add_argument("sub", nargs="?")
     s = sp.add_parser("tools"); s.add_argument("sub", nargs="?"); s.add_argument("names", nargs="*")
     s.add_argument("--all", action="store_true")
     s = sp.add_parser("mcp"); s.add_argument("rest", nargs=argparse.REMAINDER)
@@ -452,13 +478,14 @@ def main(argv: list[str] | None = None) -> int:
     s = sp.add_parser("install")
     s.add_argument("--only"); s.add_argument("--no-clients", action="store_true")
     s.add_argument("--no-autostart", action="store_true"); s.add_argument("-y", "--yes", action="store_true")
+    s.add_argument("--vscode", action="store_true", help="also set up VS Code + Kraken Bridge")
     s = sp.add_parser("uninstall"); s.add_argument("-y", "--yes", action="store_true")
     sp.add_parser("update", aliases=["upgrade"])
     sp.add_parser("path"); sp.add_parser("version"); sp.add_parser("help")
     a = p.parse_args(argv)
 
     cmd = {"up": "start", "down": "stop", "st": "status", "client": "clients",
-           "check": "mcp-check", "log": "logs", "term": "terminal",
+           "check": "mcp-check", "code": "vscode", "log": "logs", "term": "terminal",
            "upgrade": "update"}.get(a.cmd, a.cmd)
     if cmd is None:
         cmd = "help"
@@ -475,7 +502,7 @@ def main(argv: list[str] | None = None) -> int:
     return {
         "start": cmd_start, "stop": cmd_stop, "restart": cmd_restart, "status": cmd_status,
         "doctor": cmd_doctor, "setup": cmd_setup, "clients": cmd_clients,
-        "autostart": cmd_autostart, "tools": cmd_tools, "mcp": cmd_mcp, "mcp-check": cmd_mcp_check,
+        "autostart": cmd_autostart, "vscode": cmd_vscode, "tools": cmd_tools, "mcp": cmd_mcp, "mcp-check": cmd_mcp_check,
         "logs": cmd_logs, "terminal": cmd_terminal, "gui": cmd_gui, "install": cmd_install,
         "uninstall": cmd_uninstall, "update": cmd_update,
     }[cmd](a)

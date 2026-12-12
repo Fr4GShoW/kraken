@@ -497,11 +497,28 @@ class App:
                    command=lambda: self.clients_action(True, self._selected_clients())).pack(side="left", padx=8)
         ttk.Button(bar, text="Disconnect selected", style="Danger.TButton",
                    command=lambda: self.clients_action(False, self._selected_clients())).pack(side="left")
+        ttk.Button(bar, text="Open VS Code Bridge", style="Ghost.TButton",
+                   command=self.vscode_bridge).pack(side="right")
+        ttk.Button(bar, text="Set up VS Code + Bridge", style="Accent.TButton",
+                   command=self.vscode_setup).pack(side="right", padx=8)
         c = self.card(p, fill="both", expand=True)
         self.clients_tv = self._tree(c, [("name", "AI tool", 200), ("found", "Installed", 120),
                                          ("state", "Kraken", 140), ("where", "Config", 360)])
         self.L(p, "Restart an AI tool after connecting it. Every config file is backed up "
                   "to <file>.kraken.bak before the first change.", 9, color=MUTED).pack(anchor="w", pady=(8, 0))
+
+    def vscode_setup(self) -> None:
+        import vscode as vs
+        self.log("• VS Code setup: VS Code, Copilot Chat (Anthropic/OpenAI/Gemini models), "
+                 "Kraken Bridge button, MCP servers")
+        if not vs.code_bin() and not core.IS_WIN:
+            self.log("• installing VS Code needs administrator rights — enter your password in the prompt")
+        self.work("Setting up VS Code", lambda: vs.setup(log=self.log, gui=True),
+                  done=lambda _e: self.refresh_clients())
+
+    def vscode_bridge(self) -> None:
+        import vscode as vs
+        vs.open_bridge(log=self.log)
 
     def _selected_clients(self) -> list:
         return [self._client_rows[i] for i in self.clients_tv.selection() if i in self._client_rows]

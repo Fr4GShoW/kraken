@@ -1,0 +1,32 @@
+{
+  "name": "kraken-bridge",
+  "displayName": "Kraken AI Bridge",
+  "description": "One-click Kraken terminal bridged mode: starts the Kraken server, opens the prompt terminal and puts Copilot Chat (any model/provider) into the terminal_wait_for_prompt loop.",
+  "version": "1.0.0",
+  "publisher": "kraken-ai",
+  "license": "MIT",
+  "engines": { "vscode": "^1.99.0" },
+  "categories": ["AI", "Chat", "Other"],
+  "main": "./extension.js",
+  "activationEvents": ["onStartupFinished", "onUri"],
+  "contributes": {
+    "commands": [
+      { "command": "kraken.bridge.start", "title": "Kraken: Enter Terminal Bridged Mode", "icon": "$(terminal)" },
+      { "command": "kraken.bridge.stop", "title": "Kraken: Exit Terminal Bridged Mode" },
+      { "command": "kraken.bridge.models", "title": "Kraken: Add AI Provider Keys (Anthropic / OpenAI / Gemini)" },
+      { "command": "kraken.bridge.mcp", "title": "Kraken: Show MCP Servers" }
+    ],
+    "configuration": {
+      "title": "Kraken AI",
+      "properties": {
+        "kraken.root": { "type": "string", "default": "", "description": "Path to the Kraken repository (folder containing bin/kraken). Set by `kraken vscode setup`." },
+        "kraken.serverUrl": { "type": "string", "default": "http://127.0.0.1:8888", "description": "Kraken API server URL." },
+        "kraken.bridgePrompt": {
+          "type": "string",
+          "default": "Enter Kraken terminal bridged mode. Call the kraken-ai MCP tool terminal_wait_for_prompt. For every prompt it returns, carry it out with the kraken-ai tools, show the results here, then call terminal_wait_for_prompt again. If it returns status \"waiting\", call it again. Stop only when it returns status \"exit\".",
+          "description": "Message sent to Copilot Chat (agent mode) when bridged mode starts."
+        }
+      }
+    }
+  }
+}
