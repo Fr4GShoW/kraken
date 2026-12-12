@@ -141,7 +141,7 @@ do_user() {
       && shim terrascan "$OPT/terrascan/terrascan"
   fi
   if ! have stegsolve; then
-    asuser "curl -fsSL http://www.caesum.com/handbook/Stegsolve.jar -o '$OPT/Stegsolve.jar'" \
+    asuser "curl -fsSL https://github.com/eugenekolo/sec-tools/raw/master/stego/stegsolve/stegsolve/stegsolve.jar -o '$OPT/Stegsolve.jar'" \
       && shim stegsolve "java -jar $OPT/Stegsolve.jar"
   fi
 
