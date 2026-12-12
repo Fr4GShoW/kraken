@@ -2826,6 +2826,78 @@ def setup_mcp_server(kraken_client: KrakenClient) -> FastMCP:
         """
         return json.dumps(kraken_client.safe_get("api/terminal/status"))
 
+    # ============================================================================
+    # TOOL INSTALLER — install missing tools + alias renamed binaries
+    # ============================================================================
+    _kraken_dir = os.path.dirname(os.path.abspath(__file__))
+    _installer = os.path.join(_kraken_dir, "scripts", "install_tools.sh")
+    _install_log = os.path.join(_kraken_dir, "logs", "install_tools.log")
+    _install_state: Dict[str, Any] = {"proc": None, "started": None, "mode": None}
+
+    @mcp.tool()
+    def tools_install_missing(mode: str = "all", dry_run: bool = False) -> Dict[str, Any]:
+        """Install every missing Kraken tool and alias renamed binaries so /health detects them.
+
+        Runs scripts/install_tools.sh in the background. Check progress with
+        tools_install_status(). The apt step needs root: if passwordless sudo is
+        not available it is skipped and the result says to run
+        `sudo scripts/install_tools.sh --apt-only` once in a terminal.
+
+        Args:
+            mode: "all" (apt + user installs + aliases), "nosudo" (user installs + aliases),
+                  "aliases" (only create toolbin/ shims), or "apt" (only apt step)
+            dry_run: print the plan without installing anything
+
+        Returns:
+            Start status with the installer PID and log path
+        """
+        import subprocess
+        flags = {"all": [], "nosudo": ["--no-sudo"], "aliases": ["--aliases-only"], "apt": ["--apt-only"]}
+        if mode not in flags:
+            return {"status": "error", "message": f"mode must be one of {list(flags)}"}
+        p = _install_state["proc"]
+        if p is not None and p.poll() is None:
+            return {"status": "running", "pid": p.pid, "message": "Installer already running; call tools_install_status()"}
+        args = ["bash", _installer] + flags[mode] + (["--dry-run"] if dry_run else [])
+        out = open(_install_log + ".last", "w")
+        proc = subprocess.Popen(args, stdout=out, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
+                                cwd=_kraken_dir, start_new_session=True)
+        _install_state.update(proc=proc, started=time.time(), mode=mode)
+        logger.info(f"🛠️  Tool installer started pid={proc.pid} mode={mode} dry_run={dry_run}")
+        return {"status": "started", "pid": proc.pid, "mode": mode, "dry_run": dry_run,
+                "log": _install_log, "next": "call tools_install_status() to follow progress"}
+
+    @mcp.tool()
+    def tools_install_status(tail_lines: int = 40) -> Dict[str, Any]:
+        """Show progress/result of the tool installer started by tools_install_missing().
+
+        Args:
+            tail_lines: how many lines of installer output to return
+
+        Returns:
+            running/finished state, exit code, output tail and current health tool count
+        """
+        p = _install_state["proc"]
+        tail = ""
+        try:
+            with open(_install_log + ".last") as f:
+                tail = "".join(f.readlines()[-max(1, tail_lines):])
+        except OSError:
+            pass
+        if p is None:
+            state, code = "not_started", None
+        else:
+            code = p.poll()
+            state = "running" if code is None else "finished"
+        res: Dict[str, Any] = {"status": state, "exit_code": code, "mode": _install_state["mode"],
+                               "elapsed_s": round(time.time() - _install_state["started"], 1) if _install_state["started"] else None,
+                               "output_tail": tail}
+        if state == "finished":
+            h = kraken_client.check_health()
+            res["tools_available"] = f"{h.get('total_tools_available')}/{h.get('total_tools_count')}"
+            res["note"] = "toolbin/ is on the API server PATH, so new shims are detected without a restart"
+        return res
+
     return mcp
 
 
